@@ -1,0 +1,38 @@
+# PodDisruptionBudgets (phase 8) : lors d'une interruption VOLONTAIRE (vidage d'un nœud pour
+# maintenance, mise à jour du cluster), Kubernetes refuse d'évincer un pod si cela fait passer
+# le service sous ce minimum. Les pannes involontaires (crash de nœud) ne sont pas concernées.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: api-gateway
+  namespace: crm
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: api-gateway }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: customer-service
+  namespace: crm
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: customer-service }
+---
+# Services à 1 réplica : un PDB minAvailable=1 BLOQUERAIT tout vidage de nœud.
+# La procédure de maintenance (maintenance-noeud.ps1) les passe d'abord à 2 réplicas ;
+# ces PDB protègent alors le réplica restant pendant le vidage.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: services-mono-replica
+  namespace: crm
+spec:
+  maxUnavailable: 1
+  selector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [opportunity-service, notification-service, analytics-service]

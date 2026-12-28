@@ -1,0 +1,26 @@
+# Cluster kind : 1 control-plane + 2 workers
+# - 2 workers : permet de répartir les réplicas et de simuler la perte d'un nœud (phases 6 et 9)
+# - extraPortMappings : expose l'api-gateway (NodePort 30080) sur http://localhost:8080
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: crm
+nodes:
+  - role: control-plane
+    labels:
+      ingress-ready: "true"
+    extraPortMappings:
+      - containerPort: 30080   # api-gateway (CRM)
+        hostPort: 8080
+        protocol: TCP
+      - containerPort: 30030   # Grafana (phase 5)
+        hostPort: 3000
+        protocol: TCP
+      - containerPort: 30411   # Zipkin (phase 5)
+        hostPort: 9411
+        protocol: TCP
+  - role: worker
+    labels:
+      tier: apps
+  - role: worker
+    labels:
+      tier: apps

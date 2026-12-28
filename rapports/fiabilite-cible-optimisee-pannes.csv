@@ -1,0 +1,8 @@
+﻿"t","type","pod","reparationComposant"
+"12/28/2026 9:05:20 PM","crash customer-service","customer-service-fcb555bf4-pjw6w","8.2"
+"12/28/2026 9:06:03 PM","crash api-gateway","api-gateway-78c446b79f-ljj77","8.5"
+"12/28/2026 9:06:47 PM","crash opportunity-service","opportunity-service-b8c78c795-lxq4m","7.7"
+"12/28/2026 9:07:30 PM","crash analytics-service","analytics-service-6bbb8b57f7-8xjpt","7.8"
+"12/28/2026 9:08:14 PM","crash notification-service","notification-service-674698b8d4-j2dl7","9.7"
+"12/28/2026 9:08:59 PM","crash sidecar Dapr customer","customer-service-fcb555bf4-pjw6w","3.2"
+"12/28/2026 9:09:37 PM","crash redis","redis-0","3.8"

@@ -1,0 +1,13 @@
+﻿{
+    "label":  "optimisee-cb3s",
+    "duree_s":  442,
+    "pannes_injectees":  5,
+    "defaillances":  3,
+    "temps_arret_s":  39.8,
+    "disponibilite_pct":  90.992,
+    "mttf_s":  134.2,
+    "mttr_s":  13.3,
+    "mtbf_s":  147.4,
+    "pannes_masquees":  2,
+    "mttr_composant_s":  10.8
+}

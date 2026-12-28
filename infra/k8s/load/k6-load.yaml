@@ -1,0 +1,47 @@
+# Générateur de charge k6 exécuté DANS le cluster (Job) : lecture de la liste des clients via la gateway.
+# Lancer : kubectl apply -f infra/k8s/load/k6-load.yaml ; suivre : kubectl logs -f job/k6-load -n crm
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: k6-script
+  namespace: crm
+data:
+  load.js: |
+    import http from 'k6/http';
+    import { check, sleep } from 'k6';
+    export const options = {
+      stages: [
+        { duration: '30s', target: 20 },   // montée
+        { duration: '120s', target: 20 },  // plateau
+        { duration: '20s', target: 0 },    // descente
+      ],
+      thresholds: { http_req_failed: ['rate<0.01'], http_req_duration: ['p(95)<1000'] },
+    };
+    export default function () {
+      const r = http.get('http://api-gateway.crm.svc.cluster.local/api/customers');
+      check(r, { 'status 200': (res) => res.status === 200 });
+      sleep(0.05);
+    }
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: k6-load
+  namespace: crm
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: k6
+          image: grafana/k6:0.56.0
+          args: ["run", "--summary-trend-stats", "avg,med,p(95),max", "/scripts/load.js"]
+          volumeMounts: [{ name: script, mountPath: /scripts }]
+          resources:
+            requests: { cpu: 100m, memory: 64Mi }
+            limits: { memory: 256Mi }
+      volumes:
+        - name: script
+          configMap: { name: k6-script }

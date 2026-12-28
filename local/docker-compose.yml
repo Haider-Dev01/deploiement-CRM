@@ -1,0 +1,66 @@
+# Test local du mini-CRM SANS Kubernetes (phase 2).
+# Chaque service a son sidecar daprd qui partage son réseau (network_mode: service:X),
+# exactement comme les deux conteneurs d'un même pod Kubernetes.
+# Usage : docker compose -f local/docker-compose.yml up -d --build  ->  http://localhost:8081
+
+x-daprd: &daprd
+  image: ghcr.io/dapr/daprd:1.19.3
+  volumes:
+    - ./components:/components:ro
+  depends_on:
+    - redis
+  restart: unless-stopped
+
+name: mini-crm-local
+
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+
+  # ---------------- api-gateway (Node) ----------------
+  api-gateway:
+    build: ../services/api-gateway
+    image: crm/api-gateway:1.0.0
+    ports:
+      - "8081:3000"
+  api-gateway-dapr:
+    <<: *daprd
+    command: ["./daprd", "--app-id", "api-gateway", "--app-port", "3000", "--resources-path", "/components"]
+    network_mode: "service:api-gateway"
+
+  # ---------------- customer-service (Python) ----------------
+  customer-service:
+    build: ../services/customer-service
+    image: crm/customer-service:1.0.0
+  customer-service-dapr:
+    <<: *daprd
+    command: ["./daprd", "--app-id", "customer-service", "--app-port", "8000", "--resources-path", "/components"]
+    network_mode: "service:customer-service"
+
+  # ---------------- opportunity-service (Node) ----------------
+  opportunity-service:
+    build: ../services/opportunity-service
+    image: crm/opportunity-service:1.0.0
+  opportunity-service-dapr:
+    <<: *daprd
+    command: ["./daprd", "--app-id", "opportunity-service", "--app-port", "3000", "--resources-path", "/components"]
+    network_mode: "service:opportunity-service"
+
+  # ---------------- notification-service (Node) ----------------
+  notification-service:
+    build: ../services/notification-service
+    image: crm/notification-service:1.0.0
+  notification-service-dapr:
+    <<: *daprd
+    command: ["./daprd", "--app-id", "notification-service", "--app-port", "3000", "--resources-path", "/components"]
+    network_mode: "service:notification-service"
+
+  # ---------------- analytics-service (Python) ----------------
+  analytics-service:
+    build: ../services/analytics-service
+    image: crm/analytics-service:1.0.0
+  analytics-service-dapr:
+    <<: *daprd
+    command: ["./daprd", "--app-id", "analytics-service", "--app-port", "8000", "--resources-path", "/components"]
+    network_mode: "service:analytics-service"

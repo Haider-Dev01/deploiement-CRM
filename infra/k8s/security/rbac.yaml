@@ -1,0 +1,71 @@
+# RBAC (phase 7) : qui peut faire QUOI sur le namespace crm.
+# Principe du moindre privilège, séparation des rôles :
+#   - crm-lecteur   : consulter (pods, logs, événements, déploiements) ; PAS les Secrets
+#   - crm-operateur : lecteur + exploitation courante (scale, rollout, redémarrage de pods)
+#                     mais ni Secrets, ni RBAC, ni suppression de déploiements
+#   - comptes de service des applications : AUCUN droit (aucune RoleBinding)
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: crm-lecteur
+  namespace: crm
+rules:
+  - apiGroups: [""]
+    resources: [pods, pods/log, services, endpoints, events, configmaps, persistentvolumeclaims]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments, replicasets, statefulsets]
+    verbs: [get, list, watch]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list, watch]
+  - apiGroups: [dapr.io]
+    resources: [components, configurations, resiliencies]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: crm-operateur
+  namespace: crm
+rules:
+  - apiGroups: [""]
+    resources: [pods, pods/log, services, endpoints, events, configmaps, persistentvolumeclaims]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [delete]                                  # redémarrer un pod bloqué
+  - apiGroups: [apps]
+    resources: [deployments, replicasets, statefulsets]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets]
+    verbs: [patch]                                   # rollout restart / undo, changement d'image
+  - apiGroups: [apps]
+    resources: [deployments/scale, statefulsets/scale]
+    verbs: [get, update, patch]                      # kubectl scale
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list, watch, patch]
+  - apiGroups: [dapr.io]
+    resources: [components, configurations, resiliencies]
+    verbs: [get, list, watch]
+---
+# Liaisons de démonstration (utilisateurs fictifs, testés avec kubectl auth can-i --as=...)
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: auditeurs-lecteurs
+  namespace: crm
+subjects:
+  - { kind: Group, name: auditeurs, apiGroup: rbac.authorization.k8s.io }
+roleRef: { kind: Role, name: crm-lecteur, apiGroup: rbac.authorization.k8s.io }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: exploitant-operateur
+  namespace: crm
+subjects:
+  - { kind: User, name: exploitant, apiGroup: rbac.authorization.k8s.io }
+roleRef: { kind: Role, name: crm-operateur, apiGroup: rbac.authorization.k8s.io }

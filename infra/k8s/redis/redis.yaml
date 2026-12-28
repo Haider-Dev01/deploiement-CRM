@@ -1,0 +1,102 @@
+# Redis : state store + broker pub/sub (Redis Streams) du CRM
+# StatefulSet (et non Deployment) : identité stable (redis-0) + volume persistant dédié
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  namespace: crm
+  labels: { app.kubernetes.io/name: redis, app.kubernetes.io/part-of: mini-crm }
+spec:
+  clusterIP: None            # Service "headless" : DNS stable redis-0.redis.crm.svc
+  selector: { app.kubernetes.io/name: redis }
+  ports:
+    - name: redis
+      port: 6379
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: redis
+  namespace: crm
+  labels: { app.kubernetes.io/name: redis, app.kubernetes.io/part-of: mini-crm }
+spec:
+  serviceName: redis
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: redis }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: redis, app.kubernetes.io/part-of: mini-crm }
+    spec:
+      # --- Sécurité (phase 7) ---
+      serviceAccountName: redis
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999                 # utilisateur "redis" de l'image
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: redis-auth, key: redis-password }
+          # appendonly : journal AOF -> les données survivent au redémarrage du pod
+          args: ["--requirepass", "$(REDIS_PASSWORD)", "--appendonly", "yes", "--maxmemory", "200mb"]
+          ports:
+            - containerPort: 6379
+              name: redis
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "redis-cli -a \"$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "redis-cli -a \"$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true     # Redis n'écrit que dans /data (volume)
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          volumeMounts:
+            - name: data
+              mountPath: /data
+        # Sidecar d'export des métriques Redis vers Prometheus (phase 5) :
+        # mémoire, clients, et surtout l'état des streams pub/sub (longueur, messages en attente, lag)
+        - name: exporter
+          image: oliver006/redis_exporter:v1.67.0
+          env:
+            - name: REDIS_ADDR
+              value: redis://localhost:6379
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: redis-auth, key: redis-password }
+            - name: REDIS_EXPORTER_CHECK_SINGLE_STREAMS
+              value: "db0=customer-created,db0=opportunity-created,db0=opportunity-won,db0=crmcustomer-servicecustomer-createdoutbox"
+          securityContext:
+            runAsUser: 59000                 # utilisateur non-root de l'image redis_exporter
+            runAsGroup: 59000
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          ports:
+            - name: metrics
+              containerPort: 9121
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi

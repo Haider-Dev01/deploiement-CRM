@@ -1,0 +1,89 @@
+# kube-prometheus-stack : Prometheus + Alertmanager + Grafana + node-exporter + kube-state-metrics
+# Réglé pour une machine locale : 1 réplica, rétention courte, ressources plafonnées.
+
+# kind ne permet pas de scraper etcd / scheduler / controller-manager / kube-proxy :
+# on les désactive pour éviter de fausses alertes "TargetDown".
+kubeEtcd: { enabled: false }
+kubeScheduler: { enabled: false }
+kubeControllerManager: { enabled: false }
+kubeProxy: { enabled: false }
+defaultRules:
+  rules:
+    etcd: false
+    kubeSchedulerAlerting: false
+    kubeSchedulerRecording: false
+    kubeControllerManager: false
+    kubeProxy: false
+
+prometheus:
+  prometheusSpec:
+    retention: 2d
+    retentionSize: 1GB
+    scrapeInterval: 15s
+    # Prendre en compte TOUS les PodMonitor / ServiceMonitor / PrometheusRule du cluster
+    # (pas seulement ceux portant le label du chart)
+    podMonitorSelectorNilUsesHelmValues: false
+    serviceMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    probeSelectorNilUsesHelmValues: false
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }
+      limits: { memory: 1Gi }
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          accessModes: ["ReadWriteOnce"]
+          resources: { requests: { storage: 2Gi } }
+
+alertmanager:
+  alertmanagerSpec:
+    resources:
+      requests: { cpu: 10m, memory: 32Mi }
+      limits: { memory: 128Mi }
+
+grafana:
+  admin:
+    existingSecret: grafana-admin       # créé par setup-monitoring.ps1 (mot de passe aléatoire)
+    userKey: admin-user
+    passwordKey: admin-password
+  service:
+    type: NodePort
+    nodePort: 30030                     # -> http://localhost:3000 (mapping kind)
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 384Mi }
+  sidecar:
+    dashboards:
+      enabled: true
+      searchNamespace: ALL              # charge les ConfigMaps label grafana_dashboard=1 de tous les namespaces
+  additionalDataSources:
+    - name: Loki
+      uid: loki
+      type: loki
+      url: http://loki.monitoring.svc:3100
+      jsonData:
+        # Corrélation logs -> traces : un clic sur le traceId d'un log ouvre la trace dans Jaeger
+        derivedFields:
+          - name: traceId
+            matcherRegex: '"traceId":"(\w+)"'
+            url: '$${__value.raw}'
+            datasourceUid: jaeger
+    - name: Jaeger
+      uid: jaeger
+      type: jaeger
+      url: http://jaeger.monitoring.svc:16686
+
+kube-state-metrics:
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 128Mi }
+
+prometheus-node-exporter:
+  resources:
+    requests: { cpu: 10m, memory: 16Mi }
+    limits: { memory: 64Mi }
+
+prometheusOperator:
+  resources:
+    requests: { cpu: 20m, memory: 64Mi }
+    limits: { memory: 256Mi }

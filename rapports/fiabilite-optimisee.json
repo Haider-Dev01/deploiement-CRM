@@ -1,0 +1,13 @@
+﻿{
+    "label":  "optimisee",
+    "duree_s":  442,
+    "pannes_injectees":  4,
+    "defaillances":  2,
+    "temps_arret_s":  54.1,
+    "disponibilite_pct":  87.758,
+    "mttf_s":  194.1,
+    "mttr_s":  27.1,
+    "mtbf_s":  221.2,
+    "pannes_masquees":  2,
+    "mttr_composant_s":  11.7
+}

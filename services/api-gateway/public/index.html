@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mini-CRM</title>
+<style>
+  :root { --bg:#f5f6f8; --card:#fff; --text:#1d2330; --muted:#6b7280; --line:#e5e7eb;
+          --accent:#2563eb; --ok:#16a34a; --ko:#dc2626; --warn:#d97706; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
+  header { background:#111827; color:#fff; padding:14px 20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
+  header h1 { margin:0; font-size:18px; }
+  header small { color:#9ca3af; }
+  main { max-width:1200px; margin:0 auto; padding:16px; display:grid; gap:16px; grid-template-columns: 1fr 1fr; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; min-width:0; }
+  section.wide { grid-column: 1 / -1; }
+  h2 { font-size:15px; margin:0 0 12px; display:flex; justify-content:space-between; align-items:center; }
+  .tag { font-size:11px; font-weight:500; padding:2px 8px; border-radius:99px; background:#eef2ff; color:var(--accent); }
+  .tag.async { background:#fef3c7; color:#92400e; }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; }
+  .kpi { border:1px solid var(--line); border-radius:8px; padding:12px; }
+  .kpi b { display:block; font-size:22px; }
+  .kpi span { color:var(--muted); font-size:12px; }
+  form { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px; }
+  input, select, button { font:inherit; padding:7px 10px; border:1px solid var(--line); border-radius:6px; background:#fff; color:var(--text); }
+  input, select { flex:1 1 140px; min-width:0; }
+  button { background:var(--accent); color:#fff; border:none; cursor:pointer; }
+  button:hover { opacity:.9; }
+  .table-wrap { overflow-x:auto; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:7px 6px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { color:var(--muted); font-weight:500; font-size:12px; }
+  td select { padding:3px 6px; }
+  ul { list-style:none; padding:0; margin:0; max-height:260px; overflow:auto; }
+  li { padding:8px 0; border-bottom:1px solid var(--line); }
+  li small { color:var(--muted); display:block; }
+  .health { display:flex; flex-wrap:wrap; gap:8px; }
+  .svc { border:1px solid var(--line); border-radius:8px; padding:8px 10px; font-size:12px; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; }
+  .UP { background:var(--ok); } .DOWN { background:var(--ko); } .ERR { background:var(--warn); }
+  #toast { position:fixed; bottom:16px; right:16px; max-width:360px; padding:10px 14px; border-radius:8px; color:#fff; display:none; }
+  footer { text-align:center; color:var(--muted); font-size:12px; padding:12px; }
+  @media (max-width: 800px) { main { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Mini-CRM <small>cloud-native · Kubernetes + Dapr</small></h1>
+  <small id="gw"></small>
+</header>
+
+<main>
+  <section class="wide">
+    <h2>Tableau de bord <span class="tag async">alimenté en asynchrone (analytics-service)</span></h2>
+    <div class="kpis" id="kpis"></div>
+  </section>
+
+  <section>
+    <h2>Clients <span class="tag">customer-service</span></h2>
+    <form id="customer-form">
+      <input name="name" placeholder="Nom" required>
+      <input name="email" type="email" placeholder="E-mail" required>
+      <input name="company" placeholder="Société">
+      <button>Ajouter</button>
+    </form>
+    <input id="customer-search" type="search" placeholder="Rechercher un client (customer-service ≥ 1.1.0)" style="width:100%;margin-bottom:8px">
+    <div class="table-wrap"><table><thead><tr><th>Nom</th><th>Société</th><th>E-mail</th></tr></thead><tbody id="customers"></tbody></table></div>
+  </section>
+
+  <section>
+    <h2>Notifications <span class="tag async">notification-service</span></h2>
+    <ul id="notifications"></ul>
+  </section>
+
+  <section class="wide">
+    <h2>Opportunités <span class="tag">opportunity-service → customer-service (synchrone)</span></h2>
+    <form id="opp-form">
+      <select name="customerId" id="customer-select" required></select>
+      <input name="title" placeholder="Intitulé" required>
+      <input name="amount" type="number" min="0" step="0.01" placeholder="Montant (TND)" required>
+      <button>Créer</button>
+    </form>
+    <div class="table-wrap"><table><thead><tr><th>Intitulé</th><th>Client</th><th>Montant</th><th>Étape</th></tr></thead><tbody id="opportunities"></tbody></table></div>
+  </section>
+
+  <section class="wide">
+    <h2>Santé des microservices <span class="tag">vue depuis la gateway</span></h2>
+    <div class="health" id="health"></div>
+  </section>
+</main>
+<footer id="footer"></footer>
+<div id="toast"></div>
+
+<script>
+const STAGES = ['PROSPECT', 'QUALIFIED', 'PROPOSAL', 'WON', 'LOST'];
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+const fmt = (n) => Number(n || 0).toLocaleString('fr-FR', { maximumFractionDigits: 2 });
+
+function toast(msg, ok = false) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.style.background = ok ? 'var(--ok)' : 'var(--ko)';
+  t.style.display = 'block';
+  clearTimeout(t._h);
+  t._h = setTimeout(() => (t.style.display = 'none'), 4000);
+}
+
+async function api(path, options = {}) {
+  const headers = options.body ? { 'Content-Type': 'application/json' } : {};
+  if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
+  const r = await fetch('/api/' + path, { method: options.method, body: options.body, headers });
+  const servedBy = r.headers.get('x-instance');
+  if (servedBy) $('footer').textContent = `Dernière réponse : ${path.split('/')[0]} — pod ${servedBy} — v${r.headers.get('x-version')}`;
+  const data = r.status === 204 ? null : await r.json().catch(() => null);
+  if (!r.ok) throw new Error(data?.error || data?.detail?.[0]?.msg || `HTTP ${r.status}`);
+  return data;
+}
+
+async function loadCustomers() {
+  const q = $('customer-search').value.trim();
+  const list = await api('customers' + (q ? `?q=${encodeURIComponent(q)}` : ''));
+  $('customers').innerHTML = list.map((c) => `<tr><td>${esc(c.name)}</td><td>${esc(c.company)}</td><td>${esc(c.email)}</td></tr>`).join('')
+    || '<tr><td colspan="3">Aucun client</td></tr>';
+  $('customer-select').innerHTML = '<option value="">— Client —</option>' +
+    list.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+}
+
+async function loadOpportunities() {
+  const list = await api('opportunities');
+  $('opportunities').innerHTML = list.map((o) => {
+    const closed = o.stage === 'WON' || o.stage === 'LOST';
+    const select = closed ? `<b>${o.stage}</b>` :
+      `<select data-id="${esc(o.id)}">${STAGES.map((s) => `<option ${s === o.stage ? 'selected' : ''}>${s}</option>`).join('')}</select>`;
+    return `<tr><td>${esc(o.title)}</td><td>${esc(o.customerName)}</td><td>${fmt(o.amount)} TND</td><td>${select}</td></tr>`;
+  }).join('') || '<tr><td colspan="4">Aucune opportunité</td></tr>';
+}
+
+async function loadStats() {
+  const s = await api('stats');
+  const kpis = [
+    ['Clients', s.customers], ['Opportunités', s.opportunities], ['Pipeline (TND)', fmt(s.pipelineAmount)],
+    ['Ventes gagnées', s.wonCount], ['CA gagné (TND)', fmt(s.wonAmount)], ['Taux de conversion', `${fmt(s.conversionRate)} %`],
+  ];
+  $('kpis').innerHTML = kpis.map(([l, v]) => `<div class="kpi"><b>${esc(v)}</b><span>${l}</span></div>`).join('');
+}
+
+async function loadNotifications() {
+  const list = await api('notifications');
+  $('notifications').innerHTML = list.map((n) =>
+    `<li>${esc(n.message)}<small>${new Date(n.createdAt).toLocaleString('fr-FR')} · ${esc(n.channel)}</small></li>`).join('')
+    || '<li>Aucune notification</li>';
+}
+
+async function loadHealth() {
+  const h = await (await fetch('/api/health')).json();
+  $('health').innerHTML = Object.entries(h).map(([name, s]) => {
+    const cls = s.status === 'UP' ? 'UP' : s.status === 'DOWN' ? 'DOWN' : 'ERR';
+    return `<div class="svc"><span class="dot ${cls}"></span><b>${esc(name)}</b> ${esc(s.status)}
+      ${s.version ? `· v${esc(s.version)} · ${esc(s.instance)}` : ''} · ${s.latencyMs} ms</div>`;
+  }).join('');
+}
+
+// Chaque bloc est chargé indépendamment : la panne d'un service n'empêche pas l'affichage des autres
+const safe = (fn, label) => fn().catch((e) => console.warn(label, e.message));
+function refresh() {
+  safe(loadStats, 'stats'); safe(loadNotifications, 'notifications'); safe(loadHealth, 'health');
+}
+
+let searchTimer;
+$('customer-search').addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => safe(loadCustomers, 'customers'), 300);
+});
+
+// Idempotency-Key par saisie : conservée si l'envoi échoue, pour qu'un nouvel essai de
+// l'utilisateur ne crée jamais de doublon ; renouvelée seulement après un succès.
+let customerKey = crypto.randomUUID();
+$('customer-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const body = Object.fromEntries(new FormData(e.target));
+  if (!body.company) delete body.company;
+  try {
+    await api('customers', { method: 'POST', body: JSON.stringify(body), idempotencyKey: customerKey });
+    customerKey = crypto.randomUUID();
+    e.target.reset(); toast('Client créé', true); await loadCustomers(); setTimeout(refresh, 800);
+  } catch (err) { toast('Erreur : ' + err.message + ' — vous pouvez réessayer sans risque de doublon'); }
+});
+
+$('opp-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const body = Object.fromEntries(new FormData(e.target));
+  try {
+    await api('opportunities', { method: 'POST', body: JSON.stringify({ ...body, amount: Number(body.amount) }) });
+    e.target.reset(); toast('Opportunité créée', true); await loadOpportunities(); setTimeout(refresh, 800);
+  } catch (err) { toast('Erreur : ' + err.message); }
+});
+
+$('opportunities').addEventListener('change', async (e) => {
+  if (!e.target.dataset.id) return;
+  try {
+    await api(`opportunities/${e.target.dataset.id}`, { method: 'PATCH', body: JSON.stringify({ stage: e.target.value }) });
+    toast(`Étape : ${e.target.value}`, true); await loadOpportunities(); setTimeout(refresh, 800);
+  } catch (err) { toast('Erreur : ' + err.message); loadOpportunities(); }
+});
+
+fetch('/api/info').then((r) => r.json()).then((i) => ($('gw').textContent = `gateway v${i.version} · ${i.instance}`)).catch(() => {});
+safe(loadCustomers, 'customers'); safe(loadOpportunities, 'opportunities'); refresh();
+setInterval(refresh, 3000);
+</script>
+</body>
+</html>

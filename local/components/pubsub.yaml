@@ -1,0 +1,14 @@
+# Composant Dapr "pub/sub" sur Redis Streams (test local docker-compose)
+# Pour passer à RabbitMQ : changer "type" et "metadata", sans toucher au code des services
+apiVersion: dapr.io/v1alpha1
+kind: Component
+metadata:
+  name: pubsub
+spec:
+  type: pubsub.redis
+  version: v1
+  metadata:
+    - name: redisHost
+      value: redis:6379
+    - name: consumerID
+      value: "{appID}"

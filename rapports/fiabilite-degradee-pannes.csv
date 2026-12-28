@@ -1,0 +1,5 @@
+﻿"t","type","pod","reparationComposant"
+"12/28/2026 8:30:55 PM","crash api-gateway","api-gateway-5844f44549-phtbc","8.7"
+"12/28/2026 8:34:51 PM","crash redis","redis-0","3"
+"12/28/2026 8:35:44 PM","crash redis","redis-0","13"
+"12/28/2026 8:36:17 PM","crash redis","redis-0","29.5"

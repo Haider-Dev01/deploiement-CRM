@@ -1,0 +1,48 @@
+# HorizontalPodAutoscaler : ajuste automatiquement le nombre de réplicas selon la charge CPU.
+# ContainerResource : on mesure le CPU du conteneur "app" SEUL, sans le sidecar daprd
+# (sinon la request du sidecar fausserait le pourcentage d'utilisation).
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: customer-service
+  namespace: crm
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: customer-service }
+  minReplicas: 2            # 2 minimum : haute disponibilité (1 pod par worker)
+  maxReplicas: 5            # plafond : capacité de nos machines
+  metrics:
+    - type: ContainerResource
+      containerResource:
+        name: cpu
+        container: app
+        target: { type: Utilization, averageUtilization: 70 }   # 70 % de la request (50m)
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 0        # monter vite
+      policies: [{ type: Pods, value: 2, periodSeconds: 15 }]
+    scaleDown:
+      stabilizationWindowSeconds: 60       # redescendre prudemment (défaut 300 s, réduit pour la démo)
+      policies: [{ type: Pods, value: 1, periodSeconds: 30 }]
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: api-gateway
+  namespace: crm
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: api-gateway }
+  minReplicas: 2            # point d'entrée unique : 2 minimum, 1 par nœud (phase 6, perte de nœud)
+  maxReplicas: 3
+  metrics:
+    - type: ContainerResource
+      containerResource:
+        name: cpu
+        container: app
+        target: { type: Utilization, averageUtilization: 70 }
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 0
+      policies: [{ type: Pods, value: 2, periodSeconds: 15 }]
+    scaleDown:
+      stabilizationWindowSeconds: 60
+      policies: [{ type: Pods, value: 1, periodSeconds: 30 }]

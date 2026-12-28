@@ -1,0 +1,47 @@
+# Composants Dapr du CRM (namespace crm)
+# - Le mot de passe Redis est lu dans le Secret Kubernetes "redis-auth" (jamais en clair ici)
+# - "scopes" = moindre privilège : seuls les app-id listés peuvent utiliser le composant
+apiVersion: dapr.io/v1alpha1
+kind: Component
+metadata:
+  name: statestore
+  namespace: crm
+spec:
+  type: state.redis
+  version: v1
+  metadata:
+    - name: redisHost
+      value: redis.crm.svc.cluster.local:6379
+    - name: redisPassword
+      secretKeyRef: { name: redis-auth, key: redis-password }
+    - name: actorStateStore
+      value: "false"
+scopes:                          # customer-service utilise customer-store (outbox)
+  - opportunity-service
+  - notification-service
+  - analytics-service
+---
+apiVersion: dapr.io/v1alpha1
+kind: Component
+metadata:
+  name: pubsub
+  namespace: crm
+spec:
+  type: pubsub.redis
+  version: v1
+  metadata:
+    - name: redisHost
+      value: redis.crm.svc.cluster.local:6379
+    - name: redisPassword
+      secretKeyRef: { name: redis-auth, key: redis-password }
+    - name: consumerID
+      value: "{appID}"          # 1 groupe de consommateurs par service (réplicas = consommateurs concurrents)
+    # Planification (phase 8) : les streams n'étaient jamais purgés (~800 o par message mesurés).
+    # On garde au plus ~10 000 messages par topic (~8 Mo) : largement de quoi rejouer un incident.
+    - name: maxLenApprox
+      value: "10000"
+scopes:
+  - customer-service             # éditeur
+  - opportunity-service          # éditeur
+  - notification-service         # abonné
+  - analytics-service            # abonné

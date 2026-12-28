@@ -1,0 +1,6 @@
+﻿"t","type","pod","reparationComposant"
+"12/28/2026 8:49:22 PM","crash api-gateway","api-gateway-c44bdc9d-nph8b","8"
+"12/28/2026 8:53:17 PM","crash redis","redis-0","1.5"
+"12/28/2026 8:54:09 PM","crash redis","redis-0","12.4"
+"12/28/2026 8:54:42 PM","crash redis","redis-0","24.4"
+"12/28/2026 8:55:31 PM","crash opportunity-service","opportunity-service-55b4bd5576-b5zk8","7.9"

@@ -1,0 +1,177 @@
+# Règles d'alerte du CRM, évaluées par Prometheus et transmises à Alertmanager.
+# 3 familles : disponibilité, communication (sync + async), capacité.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: crm-alerts
+  namespace: monitoring
+spec:
+  groups:
+    # ------------------------------------------------------------------ disponibilité
+    - name: crm.disponibilite
+      rules:
+        - alert: CRMServiceIndisponible
+          expr: kube_deployment_status_replicas_available{namespace="crm"} == 0
+          for: 1m
+          labels: { severity: critical }
+          annotations:
+            runbook_url: "phases/phase-8-administration/runbooks.md#crmserviceindisponible"
+            summary: "{{ $labels.deployment }} n'a plus aucun réplica disponible"
+            description: "Le service {{ $labels.deployment }} est arrêté ou en échec depuis plus d'1 minute."
+        - alert: CRMServiceDegrade
+          expr: kube_deployment_status_replicas_available{namespace="crm"} < kube_deployment_spec_replicas{namespace="crm"}
+          for: 3m
+          labels: { severity: warning }
+          annotations:
+            runbook_url: "phases/phase-8-administration/runbooks.md#crmservicedegrade"
+            summary: "{{ $labels.deployment }} fonctionne avec moins de réplicas que prévu"
+        - alert: CRMPodCrashLoop
+          expr: max by (pod, container) (kube_pod_container_status_waiting_reason{namespace="crm", reason="CrashLoopBackOff"}) == 1
+          for: 1m
+          labels: { severity: critical }
+          annotations:
+            runbook_url: "phases/phase-8-administration/runbooks.md#crmpodcrashloop"
+            summary: "{{ $labels.pod }} / {{ $labels.container }} redémarre en boucle (CrashLoopBackOff)"
+        - alert: CRMRedemarragesFrequents
+          expr: increase(kube_pod_container_status_restarts_total{namespace="crm"}[15m]) > 3
+          labels: { severity: warning }
+          annotations:
+            runbook_url: "phases/phase-8-administration/runbooks.md#crmredemarragesfrequents"
+            summary: "{{ $labels.pod }} a redémarré {{ $value | humanize }} fois en 15 min"
+        - alert: CRMRedisIndisponible
+          expr: redis_up == 0 or absent(redis_up)
+          for: 1m
+          labels: { severity: critical }
+          annotations:
+            runbook_url: "phases/phase-8-administration/runbooks.md#crmredisindisponible"
+            summary: "Redis (state store + broker) est injoignable : tout le CRM est impacté"
+
+    # ------------------------------------------------------------------ communication
+    - name: crm.communication
+      rules:
+        # SYNCHRONE : taux d'échec des appels de service (vu par l'appelant).
+        # Dapr 1.19 : métrique dapr_runtime_service_invocation_res_recv_total ; app_id = appelant,
+        # src_app_id = service qui a ÉMIS la réponse (= la destination de l'appel). Les 4xx sont des
+        # erreurs métier (ex. client inexistant), seuls les 5xx et les échecs réseau comptent.
+        - alert: CRMAppelsSynchronesEnEchec
+          expr: |
+            sum by (app_id, src_app_id) (rate(dapr_runtime_service_invocation_res_recv_total{status!~"[234].."}[2m]))
+              / sum by (app_id, src_app_id) (rate(dapr_runtime_service_invocation_res_recv_total[2m])) > 0.05
+          for: 1m
+          labels: { severity: critical }
+          annotations:
+            runbook_url: "phases/phase-8-administration/runbooks.md#crmappelssynchronesenechec"
+            summary: "{{ $labels.app_id }} → {{ $labels.src_app_id }} : {{ $value | humanizePercentage }} d'échecs"
+        - alert: CRMAppelsSynchronesLents
+          expr: |
+            histogram_quantile(0.95, sum by (le, app_id, src_app_id)
+              (rate(dapr_runtime_service_invocation_res_recv_latency_ms_bucket[5m]))) > 1000
+          for: 3m
+          labels: { severity: warning }
+          annotations:
+            runbook_url: "phases/phase-8-administration/runbooks.md#crmappelssynchroneslents"
+            summary: "{{ $labels.app_id }} → {{ $labels.src_app_id }} : p95 = {{ $value | humanize }} ms"
+        # ASYNCHRONE : messages publiés mais pas encore consommés
+        - alert: CRMConsommateurEnRetard
+          expr: max by (stream, group) (redis_stream_group_lag) > 0
+          for: 2m
+          labels: { severity: warning }
+          annotations:
+            runbook_url: "phases/phase-8-administration/runbooks.md#crmconsommateurenretard"
+            summary: "Groupe {{ $labels.group }} : {{ $value }} message(s) non consommé(s) sur {{ $labels.stream }}"
+            description: "Un consommateur asynchrone est arrêté ou trop lent. Les messages ne sont pas perdus mais en attente."
+        - alert: CRMPublicationEnEchec
+          expr: sum by (app_id, topic) (rate(dapr_component_pubsub_egress_count{success="false"}[5m])) > 0
+          for: 1m
+          labels: { severity: critical }
+          annotations:
+            runbook_url: "phases/phase-8-administration/runbooks.md#crmpublicationenechec"
+            summary: "{{ $labels.app_id }} n'arrive plus à publier sur {{ $labels.topic }} (broker injoignable ?)"
+        - alert: CRMTraitementEvenementEnEchec
+          expr: sum by (app_id, topic) (rate(dapr_component_pubsub_ingress_count{process_status!="success"}[5m])) > 0
+          for: 2m
+          labels: { severity: warning }
+          annotations:
+            runbook_url: "phases/phase-8-administration/runbooks.md#crmtraitementevenementenechec"
+            summary: "{{ $labels.app_id }} échoue à traiter des événements {{ $labels.topic }} (RETRY/DROP)"
+
+    # ------------------------------------------------------------------ capacité
+    - name: crm.capacite
+      rules:
+        - alert: CRMMemoireProcheLimite
+          expr: |
+            max by (pod, container) (container_memory_working_set_bytes{namespace="crm", container!=""})
+              / max by (pod, container) (kube_pod_container_resource_limits{namespace="crm", resource="memory"}) > 0.9
+          for: 5m
+          labels: { severity: warning }
+          annotations:
+            runbook_url: "phases/phase-8-administration/runbooks.md#crmmemoireprochelimite"
+            summary: "{{ $labels.pod }}/{{ $labels.container }} utilise {{ $value | humanizePercentage }} de sa limite mémoire (risque d'OOMKill)"
+        - alert: CRMAutoscalingAuMaximum
+          expr: |
+            kube_horizontalpodautoscaler_status_current_replicas{namespace="crm"}
+              >= kube_horizontalpodautoscaler_spec_max_replicas{namespace="crm"}
+          for: 5m
+          labels: { severity: warning }
+          annotations:
+            runbook_url: "phases/phase-8-administration/runbooks.md#crmautoscalingaumaximum"
+            summary: "HPA {{ $labels.horizontalpodautoscaler }} bloqué au maximum : capacité insuffisante"
+        - alert: CRMVolumePresquePlein
+          expr: |
+            kubelet_volume_stats_available_bytes{namespace=~"crm|monitoring"}
+              / kubelet_volume_stats_capacity_bytes{namespace=~"crm|monitoring"} < 0.15
+          for: 5m
+          labels: { severity: warning }
+          annotations:
+            runbook_url: "phases/phase-8-administration/runbooks.md#crmvolumepresqueplein"
+            summary: "Volume {{ $labels.persistentvolumeclaim }} : moins de 15 % d'espace libre"
+
+    # ------------------------------------------------------------------ administration (phase 8)
+    - name: crm.administration
+      rules:
+        # Découvert en phase 8 : un message empoisonné bouclait dans la file interne de l'outbox
+        # (1,2 cœur consommé pendant des heures, sans aucun log ni alerte)
+        - alert: CRMOutboxBloquee
+          expr: max by (stream, group) (redis_stream_group_messages_pending{stream=~".*outbox"}) > 0
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            runbook_url: "phases/phase-8-administration/runbooks.md#crmoutboxbloquee"
+            summary: "File interne de l'outbox : {{ $value }} message(s) bloqué(s) dans {{ $labels.stream }}"
+        - alert: CRMConsommationCPUAnormale
+          expr: |
+            max by (pod, container) (rate(container_cpu_usage_seconds_total{namespace="crm", container!=""}[5m]))
+              / max by (pod, container) (kube_pod_container_resource_requests{namespace="crm", resource="cpu"}) > 5
+          for: 15m
+          labels: { severity: warning }
+          annotations:
+            runbook_url: "phases/phase-8-administration/runbooks.md#crmconsommationcpuanormale"
+            summary: "{{ $labels.pod }}/{{ $labels.container }} consomme {{ $value | humanize }} fois sa réservation CPU depuis 15 min"
+        - alert: CRMRedisMemoireHaute
+          expr: redis_memory_used_bytes / redis_memory_max_bytes > 0.8
+          for: 5m
+          labels: { severity: critical }
+          annotations:
+            runbook_url: "phases/phase-8-administration/runbooks.md#crmredismemoirehaute"
+            summary: "Redis utilise {{ $value | humanizePercentage }} de maxmemory : les écritures seront refusées à 100 %"
+        - alert: CRMSauvegardeEnRetard
+          expr: |
+            (time() - kube_cronjob_status_last_successful_time{namespace="crm", cronjob="redis-backup"} > 25200)
+              or (time() - kube_cronjob_created{namespace="crm", cronjob="redis-backup"} > 25200
+                  unless on (namespace, cronjob) kube_cronjob_status_last_successful_time{namespace="crm", cronjob="redis-backup"})
+          labels: { severity: critical }
+          annotations:
+            runbook_url: "phases/phase-8-administration/runbooks.md#crmsauvegardeenretard"
+            summary: "Aucune sauvegarde Redis réussie depuis plus de 7 h (RPO de 6 h dépassé)"
+        - alert: CRMSauvegardeEchouee
+          expr: max by (job_name) (kube_job_status_failed{namespace="crm", job_name=~"redis-backup.*"}) > 0
+          labels: { severity: warning }
+          annotations:
+            runbook_url: "phases/phase-8-administration/runbooks.md#crmsauvegardeechouee"
+            summary: "La tâche de sauvegarde {{ $labels.job_name }} a échoué"
+        - alert: CRMCertificatMTLSBientotExpire
+          expr: (max(dapr_sentry_issuercert_expiry_timestamp) - time()) / 86400 < 30
+          labels: { severity: critical }
+          annotations:
+            runbook_url: "phases/phase-8-administration/runbooks.md#crmcertificatmtlsbientotexpire"
+            summary: "Le certificat racine mTLS de Dapr expire dans {{ $value | humanize }} jours : toute la communication s'arrêtera"

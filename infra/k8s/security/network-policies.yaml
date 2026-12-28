@@ -1,0 +1,108 @@
+# NetworkPolicies du namespace crm (phase 7) : pare-feu entre pods.
+# Principe : TOUT est interdit en entrée, puis on ouvre uniquement les flux nécessaires.
+# Sans ces règles, un pod quelconque du cluster lisait directement les données clients sur
+# <ip-pod>:8000, en contournant Dapr, l'ACL et le mTLS (test d'intrusion mesuré).
+#
+# Flux autorisés :
+#   Internet (NodePort)  -> api-gateway:3000
+#   sidecars Dapr (crm)  -> sidecars Dapr :50002  (invocation de service, mTLS)
+#   sidecars Dapr (crm)  -> redis:6379            (state store + pub/sub)
+#   monitoring           -> sidecars :9090, redis-exporter :9121  (Prometheus)
+#   nœuds (kubelet)      -> ports de santé et hook preStop
+# L'application (8000/3000) n'est JAMAIS joignable par le réseau, sauf la gateway :
+# seul son propre sidecar lui parle, via localhost.
+
+# 1. Refus par défaut de tout trafic entrant
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: refus-par-defaut
+  namespace: crm
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+# 2. Invocation de service : uniquement de sidecar à sidecar (port gRPC interne Dapr, chiffré mTLS)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dapr-sidecar-vers-sidecar
+  namespace: crm
+spec:
+  podSelector:
+    matchLabels: { dapr.io/sidecar-injected: "true" }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { dapr.io/sidecar-injected: "true" }
+      ports:
+        - { protocol: TCP, port: 50002 }
+---
+# 3. Redis : uniquement depuis les sidecars Dapr du CRM et la tâche de sauvegarde (phase 8)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: redis-depuis-dapr
+  namespace: crm
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: redis }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { dapr.io/sidecar-injected: "true" }
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: redis-backup }
+      ports:
+        - { protocol: TCP, port: 6379 }
+---
+# 4. Point d'entrée public : la gateway, sur son port HTTP uniquement
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gateway-publique
+  namespace: crm
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: api-gateway }
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - { protocol: TCP, port: 3000 }
+---
+# 5. Supervision : Prometheus (namespace monitoring) collecte les métriques
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: supervision
+  namespace: crm
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: monitoring }
+      ports:
+        - { protocol: TCP, port: 9090 }   # métriques des sidecars Dapr
+        - { protocol: TCP, port: 9121 }   # redis_exporter
+---
+# 6. Nœuds (kubelet) : sondes de santé (app + sidecar) et hook preStop de la gateway
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kubelet-sondes
+  namespace: crm
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - ipBlock: { cidr: 172.23.0.0/16 }   # réseau Docker "kind" = adresses des nœuds
+      ports:
+        - { protocol: TCP, port: 8000 }      # /health des services Python
+        - { protocol: TCP, port: 3000 }      # /health des services Node
+        - { protocol: TCP, port: 3501 }      # santé du sidecar Dapr
+        - { protocol: TCP, port: 9000 }      # preStop /drain de la gateway

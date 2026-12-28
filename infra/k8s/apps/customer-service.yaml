@@ -1,0 +1,121 @@
+# customer-service : Clients (appelé en synchrone, publie customer-created)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: customer-service
+  namespace: crm
+  labels:
+    app.kubernetes.io/name: customer-service
+    app.kubernetes.io/part-of: mini-crm
+spec:
+  # replicas : géré par le HPA (infra/k8s/autoscaling/hpa.yaml), ne pas fixer ici
+  revisionHistoryLimit: 5            # versions conservées pour le rollback (phase 4)
+  minReadySeconds: 5                 # un nouveau pod doit rester prêt 5 s avant d'être considéré disponible
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1                    # 1 pod supplémentaire autorisé pendant la mise à jour
+      maxUnavailable: 0              # jamais moins de pods disponibles que demandé -> zéro coupure
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: customer-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: customer-service
+        app.kubernetes.io/part-of: mini-crm
+        app.kubernetes.io/version: "1.5.2"
+      annotations:
+        # --- Injection du sidecar Dapr ---
+        dapr.io/enabled: "true"
+        dapr.io/app-id: "customer-service"
+        dapr.io/app-port: "8000"
+        dapr.io/config: "config-customer-service"   # Configuration propre au service (ACL, phase 7)
+        dapr.io/log-as-json: "true"
+        dapr.io/enable-metrics: "true"
+        dapr.io/metrics-port: "9090"
+        # --- Ressources du sidecar (capacité de nos machines) ---
+        # Calibré en phase 8 : le sidecar consomme 65-95 Mi (mesuré) ; l'ancienne request de 32 Mi
+        # était 3 fois trop basse (risque d'éviction et de placement sur un nœud déjà plein)
+        dapr.io/sidecar-cpu-request: "40m"
+        dapr.io/sidecar-memory-request: "96Mi"
+        dapr.io/sidecar-memory-limit: "192Mi"
+        # --- Arrêt propre : le sidecar sert encore 15 s après SIGTERM, puis se retire AVANT l'app (20 s) ---
+        dapr.io/block-shutdown-duration: "15s"
+        # --- Sécurité du sidecar (phase 7) : profil seccomp par défaut du runtime ---
+        dapr.io/sidecar-seccomp-profile-type: "RuntimeDefault"
+        # Le secret store Kubernetes intégré au sidecar exige un jeton d'API Kubernetes ; nos secrets
+        # sont résolus par l'opérateur Dapr (secretKeyRef) : on le désactive -> aucun jeton dans le pod
+        dapr.io/disable-builtin-k8s-secret-store: "true"
+    spec:
+      # Répartit les réplicas sur des nœuds DIFFÉRENTS -> survie à la perte d'un nœud (phase 6).
+      # DoNotSchedule = obligation (ScheduleAnyway n'était qu'une préférence : 2 réplicas se sont
+      # retrouvés sur le même nœud). nodeTaintsPolicy: Honor = un nœud en panne (taint) n'est plus
+      # compté, sinon il empêcherait de replacer les pods sur le nœud survivant.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
+          # Ne compter que les pods de la MÊME révision : pendant un rollout, les anciens pods
+          # (en cours d'arrêt) faussaient le calcul et les 2 réplicas atterrissaient sur le même nœud
+          matchLabelKeys: [pod-template-hash]
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: customer-service
+      terminationGracePeriodSeconds: 45
+      # --- Sécurité (phase 7) ---
+      serviceAccountName: customer-service               # identité dédiée, sans aucun droit RBAC
+      automountServiceAccountToken: false   # l'application n'appelle jamais l'API Kubernetes
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }   # filtre les appels système dangereux
+      # Nœud injoignable : par défaut Kubernetes attend 300 s avant d'évacuer les pods.
+      # 30 s ici -> les pods sont recréés ailleurs ~5 min plus tôt (MTTR, phase 9).
+      tolerations:
+        - { key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
+        - { key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
+      containers:
+        - name: app
+          image: crm/customer-service:1.5.2
+          imagePullPolicy: IfNotPresent    # image chargée dans kind (pas de registre)
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            - name: LOG_LEVEL
+              value: INFO
+            # State store avec transactional outbox (phase 6)
+            - name: STATE_STORE
+              value: customer-store
+          # readiness : le pod ne reçoit du trafic que lorsqu'il est prêt
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            failureThreshold: 2
+          # liveness : Kubernetes redémarre le conteneur s'il ne répond plus
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 3
+          # Avant SIGTERM, l'app attend 20 s : retrait du DNS des appelants + arrêt du sidecar en premier
+          lifecycle:
+            preStop:
+              sleep: { seconds: 20 }
+          securityContext:
+            runAsUser: 10001
+            allowPrivilegeEscalation: false        # pas de setuid / sudo possible
+            readOnlyRootFilesystem: true           # code et binaires non modifiables à l'exécution
+            capabilities: { drop: [ALL] }         # aucune capability Linux
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }       # seul emplacement inscriptible (en mémoire)
+          # Calibré en phase 8 sur la consommation mesurée sur 12 h (p95 65m / max 56Mi) :
+          # request ≈ p95 CPU et ≈ 1,3 × mémoire max ; limite mémoire = 2 × request
+          resources:
+            requests: { cpu: 75m, memory: 80Mi }
+            limits: { memory: 160Mi }
+      volumes:
+        - name: tmp
+          emptyDir: { medium: Memory, sizeLimit: 16Mi }

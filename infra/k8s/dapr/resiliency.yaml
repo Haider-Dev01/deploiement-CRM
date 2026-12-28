@@ -1,0 +1,79 @@
+# Politique de résilience Dapr (phase 6) : appliquée PAR LES SIDECARS, sans modifier le code.
+#
+# Principes retenus (issus des mesures, voir phases/phase-6-communication/explication.md) :
+#  1. Délais DÉCROISSANTS le long de la chaîne d'appel (budget de temps) :
+#       gateway (timeout applicatif 5 s) > appel opportunity (4 s) > opportunity→customer (3 s
+#       applicatif) > tentatives vers customer (3 × 800 ms + 2 × 100 ms = 2,6 s max)
+#  2. Réessais UNIQUEMENT au plus près de la panne et sur des opérations idempotentes :
+#       - customer / notification / analytics : lectures -> réessais rapides
+#       - opportunity-service : création (POST) NON idempotente -> AUCUN réessai
+#     (sinon les réessais se multiplient de couche en couche : 4 × 4 = 16 appels par requête)
+#  3. Circuit breaker calibré sur des pannes FRANCHES, pas sur des erreurs transitoires.
+apiVersion: dapr.io/v1alpha1
+kind: Resiliency
+metadata:
+  name: crm-resiliency
+  namespace: crm
+scopes:
+  - api-gateway
+  - customer-service
+  - opportunity-service
+  - notification-service
+  - analytics-service
+spec:
+  policies:
+    timeouts:
+      t-lecture: 800ms         # par tentative ; un service sain répond en < 50 ms (p95 mesuré)
+      t-creation: 4s           # opportunity inclut un appel synchrone à customer (≤ 3 s)
+      stockage: 2s
+
+    retries:
+      # Pannes TRANSITOIRES (pod qui redémarre, erreur ponctuelle) : 2 réessais rapides.
+      # Uniquement les 5xx et les erreurs réseau ; jamais les 4xx (erreurs métier).
+      retry-lecture:
+        policy: constant
+        duration: 100ms
+        maxRetries: 2
+        matching:
+          httpStatusCodes: "500-599"
+          gRPCStatusCodes: "2,8-11,13,14"     # pas 1 (Cancelled) ni 4 (DeadlineExceeded)
+      # Livraison des messages : on laisse ~20 s au consommateur pour se rétablir
+      # (exponentiel 0,5 s → 5 s) AVANT de renoncer et d'envoyer en dead-letter.
+      retry-livraison:
+        policy: exponential
+        maxInterval: 5s
+        maxRetries: 6
+      retry-broker:
+        policy: exponential
+        maxInterval: 2s
+        maxRetries: 5
+
+    circuitBreakers:
+      # Le circuit s'OUVRE si le service est vraiment en panne : les appels échouent alors
+      # immédiatement pendant 10 s (on protège l'appelant ET on laisse respirer le service),
+      # puis 1 appel test (demi-ouvert) décide de la refermeture.
+      # Les compteurs portent sur les TENTATIVES (réessais inclus). Un premier réglage
+      # "consecutiveFailures >= 5" s'ouvrait sur de simples erreurs transitoires (30 %) et
+      # AGGRAVAIT la panne (32,5 % d'échecs). Recalibré : 8 échecs d'affilée, ou >= 50 % d'échecs
+      # sur au moins 20 tentatives dans la fenêtre de 30 s.
+      # Phase 9 : timeout 10 s -> 3 s. Mesuré : après le retour de Redis, le circuit restait ouvert
+      # jusqu'à 10 s (parfois 2 cycles) et allongeait le MTTR du service de 4 à 10 s. Un essai
+      # demi-ouvert toutes les 3 s détecte la réparation plus tôt tout en protégeant l'appelé.
+      cb-sync:
+        maxRequests: 1
+        interval: 30s
+        timeout: 3s
+        trip: consecutiveFailures >= 8 || (requests >= 20 && totalFailures * 2 >= requests)
+
+  targets:
+    apps:
+      customer-service: { timeout: t-lecture, retry: retry-lecture, circuitBreaker: cb-sync }
+      notification-service: { timeout: t-lecture, retry: retry-lecture, circuitBreaker: cb-sync }
+      analytics-service: { timeout: t-lecture, retry: retry-lecture, circuitBreaker: cb-sync }
+      opportunity-service: { timeout: t-creation, circuitBreaker: cb-sync }   # pas de retry (POST)
+    components:
+      pubsub:
+        outbound: { retry: retry-broker }        # publication vers Redis
+        inbound: { retry: retry-livraison }      # livraison du message à l'abonné
+      statestore:
+        outbound: { timeout: stockage, retry: retry-broker }

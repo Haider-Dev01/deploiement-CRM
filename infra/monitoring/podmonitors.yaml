@@ -1,0 +1,45 @@
+# Ce que Prometheus doit collecter (scraper) en plus des métriques Kubernetes standard
+# 1. Les sidecars Dapr du CRM : appels de service, pub/sub, state store, résilience
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: dapr-sidecars
+  namespace: monitoring
+spec:
+  namespaceSelector: { matchNames: [crm] }
+  selector:
+    matchLabels: { dapr.io/metrics-enabled: "true" }   # label posé par l'injecteur Dapr
+  podMetricsEndpoints:
+    - port: dapr-metrics
+      interval: 15s
+      relabelings:
+        - sourceLabels: [__meta_kubernetes_pod_label_app_kubernetes_io_version]
+          targetLabel: version
+---
+# 2. Le plan de contrôle Dapr (operator, sentry, injector, placement, scheduler)
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: dapr-control-plane
+  namespace: monitoring
+spec:
+  namespaceSelector: { matchNames: [dapr-system] }
+  selector:
+    matchLabels: { app.kubernetes.io/part-of: dapr }
+  podMetricsEndpoints:
+    - port: metrics
+      interval: 30s
+---
+# 3. Redis (via le sidecar redis_exporter) : mémoire + état des streams pub/sub
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: redis
+  namespace: monitoring
+spec:
+  namespaceSelector: { matchNames: [crm] }
+  selector:
+    matchLabels: { app.kubernetes.io/name: redis }
+  podMetricsEndpoints:
+    - port: metrics
+      interval: 15s

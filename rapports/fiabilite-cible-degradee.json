@@ -1,0 +1,13 @@
+﻿{
+    "label":  "cible-degradee",
+    "duree_s":  462,
+    "pannes_injectees":  7,
+    "defaillances":  5,
+    "temps_arret_s":  24.2,
+    "disponibilite_pct":  94.751,
+    "mttf_s":  87.5,
+    "mttr_s":  4.8,
+    "mtbf_s":  92.4,
+    "pannes_masquees":  2,
+    "mttr_composant_s":  6.9
+}

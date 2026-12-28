@@ -1,0 +1,34 @@
+# Valeurs Helm du plan de contrôle Dapr, adaptées à une machine locale
+# 1 réplica par composant (pas de HA) pour économiser la RAM.
+global:
+  ha:
+    enabled: false
+  mtls:
+    enabled: true          # mTLS entre sidecars, activé par défaut (phase 7)
+  logAsJson: true          # logs structurés, plus faciles à exploiter (phase 5)
+
+dapr_operator:
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits:   { memory: 256Mi }
+dapr_sentry:
+  resources:
+    requests: { cpu: 50m, memory: 32Mi }
+    limits:   { memory: 128Mi }
+dapr_placement:
+  resources:
+    requests: { cpu: 50m, memory: 32Mi }
+    limits:   { memory: 128Mi }
+dapr_sidecar_injector:
+  # Phase 7 : le sidecar injecté abandonne TOUTES les capabilities Linux (exigé par Pod Security "restricted")
+  sidecarDropALLCapabilities: true
+  resources:
+    requests: { cpu: 50m, memory: 32Mi }
+    limits:   { memory: 128Mi }
+# Le scheduler embarque etcd : 3 réplicas fixés par le chart (quorum Raft), non modifiable ici
+dapr_scheduler:
+  cluster:
+    storageSize: 1Gi
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits:   { memory: 256Mi }

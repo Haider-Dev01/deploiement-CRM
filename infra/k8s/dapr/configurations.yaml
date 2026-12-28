@@ -1,0 +1,148 @@
+# Généré par build_configurations.py : ne pas modifier à la main
+---
+apiVersion: dapr.io/v1alpha1
+kind: Configuration
+metadata:
+  name: config-api-gateway
+  namespace: crm
+spec:
+  metric:
+    enabled: true
+  tracing:
+    samplingRate: "1"
+    otel:
+      endpointAddress: "jaeger.monitoring.svc.cluster.local:4317"
+      isSecure: false
+      protocol: grpc
+  accessControl:
+    defaultAction: deny        # tout appel non listé est refusé (moindre privilège)
+    trustDomain: public
+    policies: []               # aucun service n'a à appeler la gateway
+---
+apiVersion: dapr.io/v1alpha1
+kind: Configuration
+metadata:
+  name: config-customer-service
+  namespace: crm
+spec:
+  metric:
+    enabled: true
+  tracing:
+    samplingRate: "1"
+    otel:
+      endpointAddress: "jaeger.monitoring.svc.cluster.local:4317"
+      isSecure: false
+      protocol: grpc
+  accessControl:
+    defaultAction: deny        # tout appel non listé est refusé (moindre privilège)
+    trustDomain: public
+    policies:
+      - appId: api-gateway
+        defaultAction: deny
+        trustDomain: public
+        namespace: crm
+        operations:
+          - name: /customers/*
+            httpVerb: [GET, POST, PUT, DELETE]
+            action: allow
+          - name: /health
+            httpVerb: [GET]
+            action: allow
+      - appId: opportunity-service
+        defaultAction: deny
+        trustDomain: public
+        namespace: crm
+        operations:
+          - name: /customers/*
+            httpVerb: [GET]
+            action: allow
+---
+apiVersion: dapr.io/v1alpha1
+kind: Configuration
+metadata:
+  name: config-opportunity-service
+  namespace: crm
+spec:
+  metric:
+    enabled: true
+  tracing:
+    samplingRate: "1"
+    otel:
+      endpointAddress: "jaeger.monitoring.svc.cluster.local:4317"
+      isSecure: false
+      protocol: grpc
+  accessControl:
+    defaultAction: deny        # tout appel non listé est refusé (moindre privilège)
+    trustDomain: public
+    policies:
+      - appId: api-gateway
+        defaultAction: deny
+        trustDomain: public
+        namespace: crm
+        operations:
+          - name: /opportunities/*
+            httpVerb: [GET, POST, PATCH]
+            action: allow
+          - name: /health
+            httpVerb: [GET]
+            action: allow
+---
+apiVersion: dapr.io/v1alpha1
+kind: Configuration
+metadata:
+  name: config-notification-service
+  namespace: crm
+spec:
+  metric:
+    enabled: true
+  tracing:
+    samplingRate: "1"
+    otel:
+      endpointAddress: "jaeger.monitoring.svc.cluster.local:4317"
+      isSecure: false
+      protocol: grpc
+  accessControl:
+    defaultAction: deny        # tout appel non listé est refusé (moindre privilège)
+    trustDomain: public
+    policies:
+      - appId: api-gateway
+        defaultAction: deny
+        trustDomain: public
+        namespace: crm
+        operations:
+          - name: /notifications/*
+            httpVerb: [GET]
+            action: allow
+          - name: /health
+            httpVerb: [GET]
+            action: allow
+---
+apiVersion: dapr.io/v1alpha1
+kind: Configuration
+metadata:
+  name: config-analytics-service
+  namespace: crm
+spec:
+  metric:
+    enabled: true
+  tracing:
+    samplingRate: "1"
+    otel:
+      endpointAddress: "jaeger.monitoring.svc.cluster.local:4317"
+      isSecure: false
+      protocol: grpc
+  accessControl:
+    defaultAction: deny        # tout appel non listé est refusé (moindre privilège)
+    trustDomain: public
+    policies:
+      - appId: api-gateway
+        defaultAction: deny
+        trustDomain: public
+        namespace: crm
+        operations:
+          - name: /stats
+            httpVerb: [GET]
+            action: allow
+          - name: /health
+            httpVerb: [GET]
+            action: allow

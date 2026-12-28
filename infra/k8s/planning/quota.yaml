@@ -1,0 +1,43 @@
+# Planification de capacité (phase 8) : budget de ressources du namespace crm.
+#
+# Calcul (requests par pod = application + sidecar Dapr, après calibrage) :
+#   api-gateway   115m / 176Mi  x 3 (HPA max)  = 345m /  528Mi
+#   customer      115m / 176Mi  x 5 (HPA max)  = 575m /  880Mi
+#   opportunity    80m / 160Mi  x 1            =  80m /  160Mi
+#   notification   80m / 160Mi  x 1            =  80m /  160Mi
+#   analytics      90m / 176Mi  x 1            =  90m /  176Mi
+#   redis          60m /  80Mi  x 1            =  60m /   80Mi
+#   ----------------------------------------------------------------
+#   pleine charge                              = 1230m / 1984Mi
+#   + 1 pod en plus par déploiement pendant un rollout (maxSurge)  ≈ +480m / +850Mi
+#   + tâches ponctuelles (sauvegarde, test de charge, tests)       ≈ +200m / +150Mi
+#   => quota : 2 CPU et 3 Gi réservés, 6 Gi de limites mémoire, 30 pods
+# Capacité de la machine : VM WSL plafonnée à 8 Go -> 3 Gi réservés laissent la place à Dapr,
+# à la supervision (~1,3 Gi) et à Kubernetes.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: budget-crm
+  namespace: crm
+spec:
+  hard:
+    requests.cpu: "2"
+    requests.memory: 3Gi
+    limits.memory: 6Gi
+    pods: "30"
+    persistentvolumeclaims: "4"
+    requests.storage: 5Gi
+---
+# Valeurs par défaut pour tout conteneur qui n'en déclare pas (tâches, pods de test) :
+# sans elles, le quota refuserait ces pods.
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: defauts-conteneurs
+  namespace: crm
+spec:
+  limits:
+    - type: Container
+      defaultRequest: { cpu: 50m, memory: 64Mi }
+      default: { memory: 128Mi }
+      max: { memory: 1Gi }

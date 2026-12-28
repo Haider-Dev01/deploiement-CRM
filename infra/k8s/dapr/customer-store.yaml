@@ -1,0 +1,27 @@
+# State store dédié à customer-service avec TRANSACTIONAL OUTBOX (phase 6).
+# Une transaction d'état exécutée sur ce composant publie AUTOMATIQUEMENT l'événement
+# "customer-created" : enregistrement et publication deviennent atomiques (fin du "dual write").
+# Mêmes clés que "statestore" (préfixe app-id), donc aucune migration de données.
+apiVersion: dapr.io/v1alpha1
+kind: Component
+metadata:
+  name: customer-store
+  namespace: crm
+spec:
+  type: state.redis
+  version: v1
+  metadata:
+    - name: redisHost
+      value: redis.crm.svc.cluster.local:6379
+    - name: redisPassword
+      secretKeyRef: { name: redis-auth, key: redis-password }
+    - name: actorStateStore
+      value: "false"
+    - name: outboxPublishPubsub
+      value: pubsub
+    - name: outboxPublishTopic
+      value: customer-created
+    - name: outboxDiscardWhenMissingState
+      value: "true"         # si la transaction n'a finalement pas été écrite, ne rien publier
+scopes:
+  - customer-service
