@@ -1,0 +1,51 @@
+1
+00:00:00,600 --> 00:00:18,541
+Bonjour. Ce projet porte sur le déploiement et l'administration d'un CRM cloud-native, en architecture microservices, sur Kubernetes, avec Dapr. En quelques minutes, je vais vous montrer ce que fait l'application, comment elle est déployée, et surtout, ce que j'ai mesuré.
+
+2
+00:00:19,741 --> 00:00:46,141
+Un CRM gère la relation client : les clients, les opportunités de vente, les notifications, et le reporting. Le code métier est volontairement simple. L'effort porte sur ce que demande le sujet : le déploiement, la communication entre services, la sécurité, la supervision et la fiabilité. J'ai développé mon propre mini CRM, car les CRM open source sont des monolithes, qui n'utilisent pas Dapr.
+
+3
+00:00:47,341 --> 00:01:15,812
+L'application compte cinq microservices, écrits en Python et en Node.js. Chaque service est accompagné d'un sidecar Dapr, injecté automatiquement : les services ne se parlent jamais directement, ils passent par leur sidecar. Deux types de liens coexistent. En synchrone, la création d'une opportunité vérifie d'abord que le client existe. En asynchrone, des événements publiés dans Redis Streams alimentent les notifications et les indicateurs.
+
+4
+00:01:17,012 --> 00:01:34,297
+Voici le cluster réel : trois nœuds Kubernetes, créés avec kind. Chaque pod affiche deux sur deux : l'application, plus son sidecar Dapr. La gateway et le service clients ont deux réplicas, répartis sur deux nœuds différents, pour survivre à la perte d'un nœud.
+
+5
+00:01:35,497 --> 00:01:51,111
+Côté utilisateur, le CRM fonctionne : on crée un client, puis une opportunité, que l'on passe à l'état gagnée. Le tableau de bord et les notifications se mettent à jour quelques instants plus tard, par événements. C'est la cohérence éventuelle.
+
+6
+00:01:52,311 --> 00:02:21,094
+C'est le cœur du sujet : que se passe-t-il en cas de panne ? Si un consommateur asynchrone tombe, rien ne casse : le message attend dans Redis Streams. Mais la panne est silencieuse, seul le retard de consommation la révèle, d'où une alerte dédiée. En synchrone, un service lent est plus dangereux qu'un service mort. Le timeout et le disjoncteur de Dapr transforment une attente de quatre secondes en un échec rapide de treize millisecondes, sans modifier une ligne de code.
+
+7
+00:02:22,294 --> 00:02:40,577
+La trace distribuée le confirme. Une seule trace part de la gateway, traverse le service opportunités, puis se divise en parallèle vers les notifications et l'analytique. La gateway a déjà répondu en trente-six millisecondes, alors que le traitement asynchrone continue jusqu'à soixante-neuf.
+
+8
+00:02:41,777 --> 00:03:01,394
+Pour le cycle de vie, une mise à jour progressive se fait sans coupure : la sonde mesure cent pour cent de disponibilité. Une version défectueuse ne reçoit jamais de trafic, grâce à la readiness probe, et le retour arrière prend moins d'une seconde. Enfin, l'autoscaler ajuste le nombre de réplicas selon la charge.
+
+9
+00:03:02,594 --> 00:03:16,691
+La supervision repose sur trois signaux : les métriques avec Prometheus et Grafana, les traces avec Jaeger, et les journaux avec Loki. Des alertes couvrent les situations critiques, et chaque alerte possède sa fiche d'intervention.
+
+10
+00:03:17,891 --> 00:03:43,144
+Pour la sécurité, j'ai appliqué une défense en profondeur. Au départ, un pod pirate lisait plus de sept mille caractères de données clients en contournant Dapr : le mTLS ne protège que ce qui passe par Dapr. Les network policies bloquent désormais cet accès. S'y ajoutent le contrôle d'accès RBAC, le refus des pods privilégiés, et des images passées de plus de quarante vulnérabilités graves à zéro.
+
+11
+00:03:44,344 --> 00:04:03,914
+En exploitation, un bilan de santé vérifie dix-huit points en une seule commande. Redis est sauvegardé toutes les six heures, et la restauration a été testée : quatorze secondes. Le premier essai avait échoué, Redis repartait vide. Sans ce test, la première vraie restauration aurait tout effacé.
+
+12
+00:04:05,114 --> 00:04:38,752
+Enfin, la fiabilité. J'ai injecté sept pannes réelles, identiques, dans deux configurations. Avec les optimisations, quatre pannes sur sept sont totalement masquées pour l'utilisateur. La disponibilité passe de quatre-vingt-quatorze virgule huit, à quatre-vingt-dix-huit pour cent. Le MTTF passe de quatre-vingt-sept à cent cinquante et une secondes, et le MTTR de quatre virgule huit à trois secondes. Ce test est volontairement accéléré ; projeté sur une année, on obtient environ quatre-vingt-dix-neuf virgule neuf neuf six pour cent.
+
+13
+00:04:39,952 --> 00:05:00,283
+En résumé : le CRM est déployé, mis à jour sans coupure, sécurisé, supervisé, et sa fiabilité est mesurée. Chaque mécanisme a été provoqué, mesuré, corrigé, puis remesuré. Le prochain point faible identifié est Redis, seul point unique de défaillance. Merci pour votre attention.
