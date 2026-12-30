@@ -3,7 +3,7 @@
 Projet réalisé seul. Docker, Kubernetes (kind), Dapr, Python(FastAPI) et Node.js (Express).
 
 **Démonstration:** voir [`demo.md`](demo.md) (déroulé pas à pas).
-
+(projet realisé par Hayder Ghrbi et Souhayel Mbarki ) 
 ## Organisation de dépôt
 
 Chaque phase a son dossier dans `phases/`, avec un fichier `explication.md` qui résume :
