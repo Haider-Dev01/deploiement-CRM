@@ -1,10 +1,10 @@
 # Déploiement et administration d'un CRM Cloud-Native (Microservices + Dapr)
 
-Projet réalisé seul. Docker, Kubernetes (kind), Dapr, Python (FastAPI) et Node.js (Express).
+Projet réalisé seul. Docker, Kubernetes (kind), Dapr, Python(FastAPI) et Node.js (Express).
 
 **Démonstration:** voir [`demo.md`](demo.md) (déroulé pas à pas).
 
-## Organisation du dépôt
+## Organisation de dépôt
 
 Chaque phase a son dossier dans `phases/`, avec un fichier `explication.md` qui résume :
 - les notions à maîtriser ;
